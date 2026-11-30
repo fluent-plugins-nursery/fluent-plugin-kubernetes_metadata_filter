@@ -501,6 +501,27 @@ class TestCacheStrategy < Minitest::Spec
     assert_equal(['gone', 'namespace'], looked_up)
   end
 
+  it 'when the strings of a remembered namespace failure are changed later' do
+    @strategy.failed_namespace_lookups = KubernetesMetadata::FailedLookups.new(100, 10)
+    calls = 0
+    fetch_namespace = lambda do |_namespace_name|
+      calls += 1
+      {}
+    end
+    key = @cache_key.dup
+    namespace = +'namespace'
+    @strategy.stub(:fetch_pod_metadata, @pod_meta) do
+      @strategy.stub(:fetch_namespace_metadata, fetch_namespace) do
+        @strategy.get_pod_metadata(key, namespace, 'pod', @time, {})
+        key.slice!(0, 12)
+        namespace.replace('other')
+        @strategy.get_pod_metadata(@cache_key.dup, 'namespace', 'pod', @time, {})
+      end
+    end
+
+    assert_equal(1, calls)
+  end
+
   it 'when the namespace failure expires between the pod and the namespace lookups' do
     # one check decides both, so the namespace is not looked up for a skipped pod
     failures = KubernetesMetadata::FailedLookups.new(100, 10)

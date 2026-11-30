@@ -174,6 +174,9 @@ module KubernetesMetadata
     end
 
     def add(key)
+      # Hash copies a String key, but not the strings in an Array key. They can
+      # come from a record that a later filter changes in place.
+      key = key.map { |v| v.frozen? ? v : v.dup.freeze }.freeze if key.is_a?(Array)
       @lock.synchronize do
         @retry_at.delete(key)
         @retry_at[key] = Fluent::Clock.now + @interval
