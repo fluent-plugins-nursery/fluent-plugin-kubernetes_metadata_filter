@@ -124,7 +124,10 @@ module KubernetesMetadata
     def fetch_pod_metadata_unless_failed(key, namespace_name, pod_name)
       return fetch_pod_metadata(namespace_name, pod_name) unless remember_failed_lookup?(key)
 
-      return {} if @failed_pod_lookups.include?(key)
+      if @failed_pod_lookups.include?(key)
+        @stats.bump(:pod_lookup_skipped)
+        return {}
+      end
 
       metadata = fetch_pod_metadata(namespace_name, pod_name)
       @failed_pod_lookups.add(key) if metadata.nil? || metadata.empty?

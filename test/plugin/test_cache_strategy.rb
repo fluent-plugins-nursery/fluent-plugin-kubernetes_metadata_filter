@@ -291,6 +291,7 @@ class TestCacheStrategy < Minitest::Spec
         end
 
         assert_equal(1, calls)
+        assert_equal(2, @strategy.stats[:pod_lookup_skipped])
         found = true
 
         Fluent::Clock.freeze(Fluent::Clock.now + 11) do
