@@ -408,7 +408,7 @@ class TestFilterKubernetesMetadata < Minitest::Spec
       end
 
       it 'looks it up once within pod_lookup_retry_interval' do
-        run_with_missing_pod('') { |d| 3.times { d.feed(@time, {}) } }
+        run_with_missing_pod('') { |d| Fluent::Clock.freeze { 3.times { d.feed(@time, {}) } } }
 
         assert_requested(:get, pod_url, times: 1)
       end
