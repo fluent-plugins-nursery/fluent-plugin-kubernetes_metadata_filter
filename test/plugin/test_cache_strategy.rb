@@ -469,13 +469,58 @@ class TestCacheStrategy < Minitest::Spec
       calls += 1
       {}
     end
-    @strategy.stub(:fetch_pod_metadata, @pod_meta) do
+    pod_calls = 0
+    fetch_pod = lambda do |_namespace_name, _pod_name|
+      pod_calls += 1
+      @pod_meta
+    end
+    @strategy.stub(:fetch_pod_metadata, fetch_pod) do
       @strategy.stub(:fetch_namespace_metadata, fetch_namespace) do
         3.times { @strategy.get_pod_metadata(@cache_key, 'namespace', 'pod', @time, {}) }
       end
     end
 
     assert_equal(1, calls)
+    assert_equal(1, pod_calls)
+  end
+
+  it 'when the namespace lookup failed for the same key in another namespace' do
+    @strategy.failed_namespace_lookups = KubernetesMetadata::FailedLookups.new(100, 10)
+    looked_up = []
+    fetch_namespace = lambda do |namespace_name|
+      looked_up << namespace_name
+      namespace_name == 'gone' ? {} : @namespace_meta
+    end
+    @strategy.stub(:fetch_pod_metadata, @pod_meta) do
+      @strategy.stub(:fetch_namespace_metadata, fetch_namespace) do
+        @strategy.get_pod_metadata(@cache_key, 'gone', 'pod', @time, {})
+        @strategy.get_pod_metadata(@cache_key, 'namespace', 'pod', @time, {})
+      end
+    end
+
+    assert_equal(['gone', 'namespace'], looked_up)
+  end
+
+  it 'when the namespace failure expires between the pod and the namespace lookups' do
+    # one check decides both, so the namespace is not looked up for a skipped pod
+    failures = KubernetesMetadata::FailedLookups.new(100, 10)
+    checks = 0
+    failures.define_singleton_method(:include?) { |_key| (checks += 1) == 1 }
+    @strategy.failed_namespace_lookups = failures
+    calls = 0
+    count = lambda do |metadata|
+      lambda do |*|
+        calls += 1
+        metadata
+      end
+    end
+    @strategy.stub(:fetch_pod_metadata, count.call(@pod_meta)) do
+      @strategy.stub(:fetch_namespace_metadata, count.call(@namespace_meta)) do
+        @strategy.get_pod_metadata(@cache_key, 'namespace', 'pod', @time, {})
+      end
+    end
+
+    assert_equal(0, calls)
   end
 
   it 'when the namespace lookup failed for another pod in the namespace' do

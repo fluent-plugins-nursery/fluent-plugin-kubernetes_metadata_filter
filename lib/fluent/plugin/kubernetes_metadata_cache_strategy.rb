@@ -32,7 +32,10 @@ module KubernetesMetadata
           return batch_miss_cache["#{namespace_name}_#{pod_name}"]
         end
 
-        pod_metadata = fetch_pod_metadata_unless_failed(key, namespace_name, pod_name)
+        # the pod metadata is not used without the namespace
+        namespace_failed = @failed_namespace_lookups&.include?([key, namespace_name])
+        @stats.bump(:namespace_lookup_skipped) if namespace_failed
+        pod_metadata = namespace_failed ? {} : fetch_pod_metadata_unless_failed(key, namespace_name, pod_name)
         if @skip_namespace_metadata
           ids = { pod_id: pod_metadata['pod_id'] }
           if ids[:pod_id].nil?
@@ -45,7 +48,7 @@ module KubernetesMetadata
           return pod_metadata
         end
 
-        namespace_metadata = fetch_namespace_metadata_unless_failed(key, namespace_name)
+        namespace_metadata = namespace_failed ? {} : fetch_namespace_metadata_unless_failed(key, namespace_name)
         ids = { pod_id: pod_metadata['pod_id'], namespace_id: namespace_metadata['namespace_id'] }
         if !ids[:pod_id].nil? && !ids[:namespace_id].nil?
           # pod found and namespace found
@@ -127,26 +130,27 @@ module KubernetesMetadata
       end
     end
 
-    # The key is the one of the log, not the namespace name, so a transient
-    # failure for one pod does not hold back the other pods in the namespace.
+    # The key is the one of the log with the namespace name. A failure for one
+    # pod does not hold back the other pods in the namespace, nor another
+    # namespace looked up for the same log.
     def fetch_namespace_metadata_unless_failed(key, namespace_name)
-      lookup_unless_failed(@failed_namespace_lookups, key, :namespace_lookup_skipped) do
+      lookup_unless_failed(@failed_namespace_lookups, key, :namespace_lookup_skipped, [key, namespace_name]) do
         fetch_namespace_metadata(namespace_name)
       end
     end
 
     # Logs of different pods can share a key that is not a string or is blank.
     # String#b keeps strip from raising on an invalid byte sequence.
-    def lookup_unless_failed(failed_lookups, key, skipped_stat)
+    def lookup_unless_failed(failed_lookups, key, skipped_stat, failed_key = key)
       return yield unless failed_lookups && key.is_a?(String) && !key.b.strip.empty?
 
-      if failed_lookups.include?(key)
+      if failed_lookups.include?(failed_key)
         @stats.bump(skipped_stat)
         return {}
       end
 
       metadata = yield
-      failed_lookups.add(key) if metadata.nil? || metadata.empty?
+      failed_lookups.add(failed_key) if metadata.nil? || metadata.empty?
       metadata
     end
   end
