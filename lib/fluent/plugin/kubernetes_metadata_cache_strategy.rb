@@ -45,7 +45,7 @@ module KubernetesMetadata
           return pod_metadata
         end
 
-        namespace_metadata = fetch_namespace_metadata(namespace_name)
+        namespace_metadata = fetch_namespace_metadata_unless_failed(key, namespace_name)
         ids = { pod_id: pod_metadata['pod_id'], namespace_id: namespace_metadata['namespace_id'] }
         if !ids[:pod_id].nil? && !ids[:namespace_id].nil?
           # pod found and namespace found
@@ -105,7 +105,7 @@ module KubernetesMetadata
         namespace_metadata = @namespace_cache.fetch(ids[:namespace_id]) do
           m = unless @skip_namespace_metadata
                 @stats.bump(:namespace_cache_miss)
-                fetch_namespace_metadata(namespace_name)
+                fetch_namespace_metadata_unless_failed(key, namespace_name)
               end
           m.nil? || m.empty? ? { 'namespace_id' => ids[:namespace_id] } : m
         end
@@ -122,22 +122,32 @@ module KubernetesMetadata
     # The key is the one of the log, not the pod name, so a new pod with the
     # same name is not held back by a failure for the old one.
     def fetch_pod_metadata_unless_failed(key, namespace_name, pod_name)
-      return fetch_pod_metadata(namespace_name, pod_name) unless remember_failed_lookup?(key)
-
-      if @failed_pod_lookups.include?(key)
-        @stats.bump(:pod_lookup_skipped)
-        return {}
+      lookup_unless_failed(@failed_pod_lookups, key, :pod_lookup_skipped) do
+        fetch_pod_metadata(namespace_name, pod_name)
       end
+    end
 
-      metadata = fetch_pod_metadata(namespace_name, pod_name)
-      @failed_pod_lookups.add(key) if metadata.nil? || metadata.empty?
-      metadata
+    # The key is the one of the log, not the namespace name, so a transient
+    # failure for one pod does not hold back the other pods in the namespace.
+    def fetch_namespace_metadata_unless_failed(key, namespace_name)
+      lookup_unless_failed(@failed_namespace_lookups, key, :namespace_lookup_skipped) do
+        fetch_namespace_metadata(namespace_name)
+      end
     end
 
     # Logs of different pods can share a key that is not a string or is blank.
     # String#b keeps strip from raising on an invalid byte sequence.
-    def remember_failed_lookup?(key)
-      @failed_pod_lookups && key.is_a?(String) && !key.b.strip.empty?
+    def lookup_unless_failed(failed_lookups, key, skipped_stat)
+      return yield unless failed_lookups && key.is_a?(String) && !key.b.strip.empty?
+
+      if failed_lookups.include?(key)
+        @stats.bump(skipped_stat)
+        return {}
+      end
+
+      metadata = yield
+      failed_lookups.add(key) if metadata.nil? || metadata.empty?
+      metadata
     end
   end
 

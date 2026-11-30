@@ -24,8 +24,8 @@ require_relative '../helper'
 class KubernetesMetadataCacheStrategyMock
   include KubernetesMetadata::CacheStrategy
 
-  attr_accessor :stats, :cache, :id_cache, :namespace_cache, :failed_pod_lookups, :allow_orphans,
-                :skip_namespace_metadata
+  attr_accessor :stats, :cache, :id_cache, :namespace_cache, :failed_pod_lookups, :failed_namespace_lookups,
+                :allow_orphans, :skip_namespace_metadata
 
   def initialize
     @stats = KubernetesMetadata::Stats.new
@@ -433,6 +433,89 @@ class TestCacheStrategy < Minitest::Spec
       assert_includes(failures, 'b')
       assert_includes(failures, 'c')
     end
+  end
+
+  it 'when neither the pod nor the namespace is found within the namespace retry interval' do
+    # the remaining lines of the logs in a deleted namespace
+    @strategy.failed_pod_lookups = KubernetesMetadata::FailedLookups.new(100, 10)
+    @strategy.failed_namespace_lookups = KubernetesMetadata::FailedLookups.new(100, 10)
+    calls = 0
+    fetch_namespace = lambda do |_namespace_name|
+      calls += 1
+      {}
+    end
+    @strategy.stub(:fetch_pod_metadata, {}) do
+      @strategy.stub(:fetch_namespace_metadata, fetch_namespace) do
+        3.times do
+          assert_empty(@strategy.get_pod_metadata(@cache_key, 'namespace', 'pod', @time, {}))
+        end
+
+        assert_equal(1, calls)
+        assert_equal(2, @strategy.stats[:namespace_lookup_skipped])
+
+        Fluent::Clock.freeze(Fluent::Clock.now + 11) do
+          @strategy.get_pod_metadata(@cache_key, 'namespace', 'pod', @time, {})
+        end
+      end
+    end
+
+    assert_equal(2, calls)
+  end
+
+  it 'when the pod is found but the namespace lookup keeps failing' do
+    @strategy.failed_namespace_lookups = KubernetesMetadata::FailedLookups.new(100, 10)
+    calls = 0
+    fetch_namespace = lambda do |_namespace_name|
+      calls += 1
+      {}
+    end
+    @strategy.stub(:fetch_pod_metadata, @pod_meta) do
+      @strategy.stub(:fetch_namespace_metadata, fetch_namespace) do
+        3.times { @strategy.get_pod_metadata(@cache_key, 'namespace', 'pod', @time, {}) }
+      end
+    end
+
+    assert_equal(1, calls)
+  end
+
+  it 'when the namespace lookup failed for another pod in the namespace' do
+    # a transient failure for one pod must not hold back the others
+    @strategy.failed_namespace_lookups = KubernetesMetadata::FailedLookups.new(100, 10)
+    exp = @pod_meta.merge(@namespace_meta)
+    exp.delete('creation_timestamp')
+    calls = 0
+    fetch_namespace = lambda do |_namespace_name|
+      calls += 1
+      calls == 1 ? {} : @namespace_meta
+    end
+    @strategy.stub(:fetch_pod_metadata, @pod_meta) do
+      @strategy.stub(:fetch_namespace_metadata, fetch_namespace) do
+        @strategy.get_pod_metadata('other_container_id', 'namespace', 'other_pod', @time, {})
+
+        assert_equal(exp, @strategy.get_pod_metadata(@cache_key, 'namespace', 'pod', @time, {}))
+      end
+    end
+
+    assert_equal(2, calls)
+  end
+
+  it 'when the namespace lookup keeps failing for a container in the id cache' do
+    @strategy.failed_namespace_lookups = KubernetesMetadata::FailedLookups.new(100, 10)
+    @strategy.id_cache[@cache_key] = { pod_id: @pod_uuid, namespace_id: @namespace_uuid }
+    @strategy.cache[@pod_uuid] = @pod_meta
+    exp = @pod_meta.merge('namespace_id' => @namespace_uuid)
+    calls = 0
+    fetch_namespace = lambda do |_namespace_name|
+      calls += 1
+      {}
+    end
+    @strategy.stub(:fetch_namespace_metadata, fetch_namespace) do
+      3.times do
+        assert_equal(exp, @strategy.get_pod_metadata(@cache_key, 'namespace', 'pod', @time, {}))
+      end
+    end
+
+    assert_equal(1, calls)
   end
 
   it 'when the pod is found on the first lookup with skip_namespace_metadata' do

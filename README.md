@@ -44,6 +44,7 @@ This must use named capture groups for `container_name`, `pod_name`, `namespace`
 * `cache_size` - size of the cache of Kubernetes metadata to reduce requests to the API server (default: `1000`)
 * `cache_ttl` - TTL in seconds of each cached element. Set to negative value to disable TTL eviction (default: `3600` - 1 hour)
 * `pod_lookup_retry_interval` - The time in seconds to wait before looking up a pod again after its lookup failed, for example because the pod was deleted. Until then, records with the same container ID or pod UID are processed as if the pod was not found, and they are counted as `pod_lookup_skipped` in the stats. Set to `0` to look up the pod for every record. (default: `1`)
+* `namespace_lookup_retry_interval` - The time in seconds to wait before looking up a namespace again after its lookup failed, for example because the namespace was deleted. Until then, records with the same container ID or pod UID are processed as if the namespace was not found, and they are counted as `namespace_lookup_skipped` in the stats. Set to `0` to look up the namespace for every record. (default: `1`)
 * `ignore_nil` - ignore caching if the value is null (default: `true`)
 * `watch` - set up a watch on pods on the API server for updates to metadata (default: `true`)
 * `annotation_match` - Array of regular expressions matching annotation field names. Matched annotations are added to a log record.
