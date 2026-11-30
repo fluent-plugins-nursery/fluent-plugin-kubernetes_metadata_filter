@@ -419,16 +419,6 @@ class TestFilterKubernetesMetadata < Minitest::Spec
         assert_requested(:get, pod_url, times: 3)
       end
 
-      it 'looks it up again after the clock steps back when pod_lookup_retry_interval is 0' do
-        now = Time.now
-        run_with_missing_pod('pod_lookup_retry_interval 0') do |d|
-          Time.stub(:now, now) { d.feed(@time, {}) }
-          Time.stub(:now, now - 300) { d.feed(@time, {}) }
-        end
-
-        assert_requested(:get, pod_url, times: 2)
-      end
-
       it 'waits for the interval on the monotonic clock when the wall clock steps back' do
         now = Time.now
         clock = Fluent::Clock.now

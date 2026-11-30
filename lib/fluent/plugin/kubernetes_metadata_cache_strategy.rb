@@ -141,8 +141,7 @@ module KubernetesMetadata
     end
   end
 
-  # Remembers the keys whose pod lookup failed until the retry interval passes.
-  # The keys stay in the order they failed, so the oldest ones expire and are
+  # Keeps the keys in the order they failed, so the oldest ones expire and are
   # evicted first. Fluent::Clock is monotonic, so a wall clock step does not
   # change the wait.
   class FailedLookups
