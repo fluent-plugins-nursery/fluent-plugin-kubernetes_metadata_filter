@@ -45,6 +45,7 @@ module Fluent
       config_param :cache_size, :integer, default: 1000
       config_param :cache_ttl, :integer, default: 60 * 60
       config_param :pod_lookup_retry_interval, :integer, default: 1
+      config_param :namespace_lookup_retry_interval, :integer, default: 1
       config_param :ignore_nil, :bool, default: true
       config_param :watch, :bool, default: true
       config_param :apiVersion, :string, default: 'v1'
@@ -195,6 +196,9 @@ module Fluent
           @cache_ttl = :none
         end
         raise Fluent::ConfigError, 'pod_lookup_retry_interval must be 0 or greater' if @pod_lookup_retry_interval < 0
+        if @namespace_lookup_retry_interval < 0
+          raise Fluent::ConfigError, 'namespace_lookup_retry_interval must be 0 or greater'
+        end
 
         # Caches pod/namespace UID tuples for a given container UID.
         @id_cache = LruRedux::TTL::ThreadSafeCache.new(@cache_size, @cache_ttl, @ignore_nil)
@@ -208,6 +212,12 @@ module Fluent
         # Remembers the container ID or pod UID whose pod lookup failed
         if @pod_lookup_retry_interval > 0
           @failed_pod_lookups = KubernetesMetadata::FailedLookups.new(@cache_size, @pod_lookup_retry_interval)
+        end
+
+        # Remembers the container ID or pod UID with the namespace name whose namespace lookup failed
+        if @namespace_lookup_retry_interval > 0
+          @failed_namespace_lookups =
+            KubernetesMetadata::FailedLookups.new(@cache_size, @namespace_lookup_retry_interval)
         end
 
         @tag_to_kubernetes_name_regexp_compiled = Regexp.compile(@tag_to_kubernetes_name_regexp)

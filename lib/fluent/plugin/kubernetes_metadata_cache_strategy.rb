@@ -32,7 +32,10 @@ module KubernetesMetadata
           return batch_miss_cache["#{namespace_name}_#{pod_name}"]
         end
 
-        pod_metadata = fetch_pod_metadata_unless_failed(key, namespace_name, pod_name)
+        # the pod metadata is not used without the namespace
+        namespace_failed = @failed_namespace_lookups&.include?([key, namespace_name])
+        @stats.bump(:namespace_lookup_skipped) if namespace_failed
+        pod_metadata = namespace_failed ? {} : fetch_pod_metadata_unless_failed(key, namespace_name, pod_name)
         if @skip_namespace_metadata
           ids = { pod_id: pod_metadata['pod_id'] }
           if ids[:pod_id].nil?
@@ -45,7 +48,7 @@ module KubernetesMetadata
           return pod_metadata
         end
 
-        namespace_metadata = fetch_namespace_metadata(namespace_name)
+        namespace_metadata = namespace_failed ? {} : fetch_namespace_metadata_unless_failed(key, namespace_name)
         ids = { pod_id: pod_metadata['pod_id'], namespace_id: namespace_metadata['namespace_id'] }
         if !ids[:pod_id].nil? && !ids[:namespace_id].nil?
           # pod found and namespace found
@@ -105,7 +108,7 @@ module KubernetesMetadata
         namespace_metadata = @namespace_cache.fetch(ids[:namespace_id]) do
           m = unless @skip_namespace_metadata
                 @stats.bump(:namespace_cache_miss)
-                fetch_namespace_metadata(namespace_name)
+                fetch_namespace_metadata_unless_failed(key, namespace_name)
               end
           m.nil? || m.empty? ? { 'namespace_id' => ids[:namespace_id] } : m
         end
@@ -122,22 +125,33 @@ module KubernetesMetadata
     # The key is the one of the log, not the pod name, so a new pod with the
     # same name is not held back by a failure for the old one.
     def fetch_pod_metadata_unless_failed(key, namespace_name, pod_name)
-      return fetch_pod_metadata(namespace_name, pod_name) unless remember_failed_lookup?(key)
-
-      if @failed_pod_lookups.include?(key)
-        @stats.bump(:pod_lookup_skipped)
-        return {}
+      lookup_unless_failed(@failed_pod_lookups, key, :pod_lookup_skipped) do
+        fetch_pod_metadata(namespace_name, pod_name)
       end
+    end
 
-      metadata = fetch_pod_metadata(namespace_name, pod_name)
-      @failed_pod_lookups.add(key) if metadata.nil? || metadata.empty?
-      metadata
+    # The key is the one of the log with the namespace name. A failure for one
+    # pod does not hold back the other pods in the namespace, nor another
+    # namespace looked up for the same log.
+    def fetch_namespace_metadata_unless_failed(key, namespace_name)
+      lookup_unless_failed(@failed_namespace_lookups, key, :namespace_lookup_skipped, [key, namespace_name]) do
+        fetch_namespace_metadata(namespace_name)
+      end
     end
 
     # Logs of different pods can share a key that is not a string or is blank.
     # String#b keeps strip from raising on an invalid byte sequence.
-    def remember_failed_lookup?(key)
-      @failed_pod_lookups && key.is_a?(String) && !key.b.strip.empty?
+    def lookup_unless_failed(failed_lookups, key, skipped_stat, failed_key = key)
+      return yield unless failed_lookups && key.is_a?(String) && !key.b.strip.empty?
+
+      if failed_lookups.include?(failed_key)
+        @stats.bump(skipped_stat)
+        return {}
+      end
+
+      metadata = yield
+      failed_lookups.add(failed_key) if metadata.nil? || metadata.empty?
+      metadata
     end
   end
 
@@ -160,6 +174,9 @@ module KubernetesMetadata
     end
 
     def add(key)
+      # Hash copies a String key, but not the strings in an Array key. They can
+      # come from a record that a later filter changes in place.
+      key = key.map { |v| v.frozen? ? v : v.dup.freeze }.freeze if key.is_a?(Array)
       @lock.synchronize do
         @retry_at.delete(key)
         @retry_at[key] = Fluent::Clock.now + @interval

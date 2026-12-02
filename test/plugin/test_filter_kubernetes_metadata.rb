@@ -97,6 +97,12 @@ class TestFilterKubernetesMetadata < Minitest::Spec
       end
     end
 
+    it 'rejects a negative namespace_lookup_retry_interval' do
+      assert_raises(Fluent::ConfigError) do
+        create_driver('namespace_lookup_retry_interval -1')
+      end
+    end
+
     it 'check test_api_adapter' do
       d = create_driver('test_api_adapter KubernetesMetadata::TestApiAdapter')
 
@@ -389,20 +395,23 @@ class TestFilterKubernetesMetadata < Minitest::Spec
 
     describe 'when the pod is not found' do
       let(:pod_url) { %r{\Ahttps://localhost:8443/api/v1/namespaces/default/pods/fabric8-console-controller-98rqc} }
+      let(:namespace_url) { %r{\Ahttps://localhost:8443/api/v1/namespaces/default(\?|\z)} }
+      let(:not_found) do
+        body = { kind: 'Status', apiVersion: 'v1', status: 'Failure', reason: 'NotFound', code: 404 }
+        { status: 404, body: body.to_json }
+      end
 
-      def run_with_missing_pod(config)
+      def run_with_missing_pod(config, namespace_found: true)
         VCR.use_cassettes([{ name: 'valid_kubernetes_api_server' }, { name: 'kubernetes_get_api_v1' }]) do
           driver = create_driver("kubernetes_url https://localhost:8443\nwatch false\n#{config}")
-          stub_request(:get, pod_url).to_return(
-            status: 404,
-            body: { kind: 'Status', apiVersion: 'v1', status: 'Failure', reason: 'NotFound', code: 404 }.to_json
-          )
-          stub_request(:get, %r{\Ahttps://localhost:8443/api/v1/namespaces/default(\?|\z)}).to_return(
+          stub_request(:get, pod_url).to_return(not_found)
+          namespace = {
             body: {
               kind: 'Namespace', apiVersion: 'v1',
               metadata: { name: 'default', uid: 'ns-uid', creationTimestamp: '2015-01-01T00:00:00Z' }
             }.to_json
-          )
+          }
+          stub_request(:get, namespace_url).to_return(namespace_found ? namespace : not_found)
           driver.run(default_tag: VAR_LOG_CONTAINER_TAG) { yield driver }
         end
       end
@@ -431,6 +440,30 @@ class TestFilterKubernetesMetadata < Minitest::Spec
         end
 
         assert_requested(:get, pod_url, times: 2)
+      end
+
+      it 'looks up a deleted namespace once within namespace_lookup_retry_interval' do
+        run_with_missing_pod('', namespace_found: false) do |d|
+          Fluent::Clock.freeze { 3.times { d.feed(@time, {}) } }
+        end
+
+        assert_requested(:get, namespace_url, times: 1)
+      end
+
+      it 'looks up a deleted namespace for every record when namespace_lookup_retry_interval is 0' do
+        run_with_missing_pod('namespace_lookup_retry_interval 0', namespace_found: false) do |d|
+          3.times { d.feed(@time, {}) }
+        end
+
+        assert_requested(:get, namespace_url, times: 3)
+      end
+
+      it 'skips the pod lookup while a namespace failure is remembered' do
+        run_with_missing_pod('pod_lookup_retry_interval 0', namespace_found: false) do |d|
+          Fluent::Clock.freeze { 3.times { d.feed(@time, {}) } }
+        end
+
+        assert_requested(:get, pod_url, times: 1)
       end
     end
 
