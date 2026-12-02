@@ -457,6 +457,14 @@ class TestFilterKubernetesMetadata < Minitest::Spec
 
         assert_requested(:get, namespace_url, times: 3)
       end
+
+      it 'skips the pod lookup while a namespace failure is remembered' do
+        run_with_missing_pod('pod_lookup_retry_interval 0', namespace_found: false) do |d|
+          Fluent::Clock.freeze { 3.times { d.feed(@time, {}) } }
+        end
+
+        assert_requested(:get, pod_url, times: 1)
+      end
     end
 
     it 'with docker & kubernetes metadata where id cache hit and metadata miss' do

@@ -214,7 +214,7 @@ module Fluent
           @failed_pod_lookups = KubernetesMetadata::FailedLookups.new(@cache_size, @pod_lookup_retry_interval)
         end
 
-        # Remembers the container ID or pod UID whose namespace lookup failed
+        # Remembers the container ID or pod UID with the namespace name whose namespace lookup failed
         if @namespace_lookup_retry_interval > 0
           @failed_namespace_lookups =
             KubernetesMetadata::FailedLookups.new(@cache_size, @namespace_lookup_retry_interval)
