@@ -654,4 +654,39 @@ class TestCacheStrategy < Minitest::Spec
 
     assert_equal(exp, @strategy.get_pod_metadata(@cache_key, 'namespace', 'pod', @time, batch_miss_cache))
   end
+
+  it 'when the lookup for a pod UID returns another pod with the same name' do
+    # the API server cache can still have the old pod
+    @strategy.failed_pod_lookups = KubernetesMetadata::FailedLookups.new(100, 10)
+    calls = 0
+    fetch_pod = lambda do |_namespace_name, _pod_name|
+      calls += 1
+      @strategy.cache['old_pod_uuid'] = { 'pod_id' => 'old_pod_uuid', 'labels' => { 'meta' => 'old' } }
+    end
+    @strategy.namespace_cache[@namespace_uuid] = @namespace_meta
+    @strategy.stub(:fetch_pod_metadata, fetch_pod) do
+      @strategy.stub(:fetch_namespace_metadata, @namespace_meta) do
+        3.times do
+          assert_equal({ 'pod_id' => 'new_pod_uuid', 'namespace_id' => @namespace_uuid },
+                       @strategy.get_pod_metadata('new_pod_uuid', 'namespace', 'pod', @time, {}, key_is_pod_id: true))
+        end
+      end
+    end
+
+    assert_equal(1, calls)
+    assert_equal(1, @strategy.stats[:pod_lookup_other_pod])
+  end
+
+  it 'when the lookup for a container ID returns a pod that lists other container IDs' do
+    # the pod lists only its current containers, not one that restarted
+    pod = { 'pod_id' => @pod_uuid,
+            'containers' => { 'app' => { 'name' => 'app', 'containerID' => 'restarted_container_id' } } }
+    @strategy.stub(:fetch_pod_metadata, ->(_namespace_name, _pod_name) { @strategy.cache[@pod_uuid] = pod }) do
+      @strategy.stub(:fetch_namespace_metadata, @namespace_meta) do
+        assert_equal(@pod_uuid, @strategy.get_pod_metadata(@cache_key, 'namespace', 'pod', @time, {})['pod_id'])
+      end
+    end
+
+    assert_nil(@strategy.stats[:pod_lookup_other_pod])
+  end
 end
