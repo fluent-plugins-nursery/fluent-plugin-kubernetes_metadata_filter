@@ -100,13 +100,19 @@ module Fluent
       # The maximum number of times to retry pod and namespace watches.
       config_param :watch_retry_max_times, :integer, default: 10
 
-      def fetch_pod_metadata(namespace_name, pod_name) # rubocop:disable Metrics/AbcSize, Metrics/MethodLength
+      def fetch_pod_metadata(namespace_name, pod_name, pod_uid = nil) # rubocop:disable Metrics/AbcSize, Metrics/MethodLength
         log.trace("fetching pod metadata: #{namespace_name}/#{pod_name}")
         options = {
           resource_version: '0' # Fetch from API server cache instead of etcd quorum read
         }
         pod_object = @client.get_pod(pod_name, namespace_name, options)
         log.trace("raw metadata for #{namespace_name}/#{pod_name}: #{pod_object}")
+        if other_pod?(pod_object, pod_uid)
+          # handled like a pod that is not found, so it is not cached or bound to the key
+          @stats.bump(:pod_lookup_other_pod)
+          return {}
+        end
+
         metadata = parse_pod_metadata(pod_object)
         @stats.bump(:pod_cache_api_updates)
         log.trace("parsed metadata for #{namespace_name}/#{pod_name}: #{metadata}")

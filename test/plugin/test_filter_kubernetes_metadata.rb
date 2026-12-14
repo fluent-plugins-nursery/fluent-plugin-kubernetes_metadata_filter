@@ -393,6 +393,60 @@ class TestFilterKubernetesMetadata < Minitest::Spec
       end
     end
 
+    describe 'when the tag has the pod UID' do
+      let(:pod_uid) { 'c76927af-f563-11e4-b32d-54ee7527188d' }
+
+      def run_with_pod(uid, annotations = {})
+        VCR.use_cassettes([{ name: 'valid_kubernetes_api_server' }, { name: 'kubernetes_get_api_v1' }]) do
+          driver = create_driver("kubernetes_url https://localhost:8443\nwatch false\n")
+          pod = {
+            kind: 'Pod', apiVersion: 'v1',
+            metadata: { name: 'fabric8-console-controller-98rqc', namespace: 'default', uid: uid,
+                        labels: { app: 'console' }, annotations: annotations },
+            spec: {}, status: {}
+          }
+          namespace = {
+            kind: 'Namespace', apiVersion: 'v1',
+            metadata: { name: 'default', uid: 'ns-uid', creationTimestamp: '2015-01-01T00:00:00Z' }
+          }
+          stub_request(:get, %r{\Ahttps://localhost:8443/api/v1/namespaces/default/pods/fabric8-console-controller-98rqc})
+            .to_return(body: pod.to_json)
+          stub_request(:get, %r{\Ahttps://localhost:8443/api/v1/namespaces/default(\?|\z)})
+            .to_return(body: namespace.to_json)
+          driver.run(default_tag: VAR_LOG_POD_TAG) { driver.feed(@time, {}) }
+          [driver.filtered_records.first['kubernetes'], driver.instance]
+        end
+      end
+
+      it 'keeps the pod with this UID' do
+        kubernetes, = run_with_pod(pod_uid)
+
+        assert_equal([pod_uid, { 'app' => 'console' }], kubernetes.values_at('pod_id', 'labels'))
+      end
+
+      it 'does not use or cache another pod with the same name' do
+        kubernetes, filter = run_with_pod('other-pod-uid')
+
+        assert_nil(kubernetes['labels'])
+        assert_equal(1, filter.instance_variable_get(:@stats)[:pod_lookup_other_pod])
+        assert_nil(filter.instance_variable_get(:@cache)['other-pod-uid'])
+      end
+
+      it 'keeps the mirror pod of the static pod with this UID' do
+        kubernetes, = run_with_pod('mirror-pod-uid', 'kubernetes.io/config.mirror': pod_uid)
+
+        assert_equal(['mirror-pod-uid', { 'app' => 'console' }, nil],
+                     kubernetes.values_at('pod_id', 'labels', 'annotations'))
+      end
+
+      it 'does not use the mirror pod of another static pod' do
+        kubernetes, filter = run_with_pod('mirror-pod-uid', 'kubernetes.io/config.mirror': 'other-static-pod-uid')
+
+        assert_nil(kubernetes['labels'])
+        assert_equal(1, filter.instance_variable_get(:@stats)[:pod_lookup_other_pod])
+      end
+    end
+
     describe 'when the pod is not found' do
       let(:pod_url) { %r{\Ahttps://localhost:8443/api/v1/namespaces/default/pods/fabric8-console-controller-98rqc} }
       let(:namespace_url) { %r{\Ahttps://localhost:8443/api/v1/namespaces/default(\?|\z)} }

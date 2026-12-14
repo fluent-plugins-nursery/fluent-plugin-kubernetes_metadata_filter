@@ -127,22 +127,25 @@ module KubernetesMetadata
     # same name is not held back by a failure for the old one.
     def fetch_pod_metadata_unless_failed(key, namespace_name, pod_name, key_is_pod_id)
       lookup_unless_failed(@failed_pod_lookups, key, :pod_lookup_skipped) do
-        metadata = fetch_pod_metadata(namespace_name, pod_name)
-        next metadata unless other_pod?(metadata, key, key_is_pod_id)
-
-        # handled like a pod that is not found, so the key is not bound to it
-        @stats.bump(:pod_lookup_other_pod)
-        {}
+        if key_is_pod_id && key.is_a?(String) && !key.b.strip.empty?
+          fetch_pod_metadata(namespace_name, pod_name, key)
+        else
+          fetch_pod_metadata(namespace_name, pod_name)
+        end
       end
     end
 
     # A pod recreated with the same name, such as a StatefulSet pod, can
     # answer the lookup for the log of the other one. With a pod UID key, the
-    # UID tells them apart. A container ID key is not checked: the pod only
-    # lists the IDs of its current containers, not those of restarted ones.
-    def other_pod?(metadata, key, key_is_pod_id)
-      key_is_pod_id && key.is_a?(String) && !key.empty? && !metadata.nil? && !metadata.empty? &&
-        metadata['pod_id'] != key
+    # UID tells them apart. The log of a static pod has the UID of the static
+    # pod, which its mirror pod has in the kubernetes.io/config.mirror
+    # annotation. A container ID key is not checked: the pod only lists the IDs
+    # of its current containers, not those of restarted ones.
+    def other_pod?(pod_object, pod_uid)
+      return false if pod_uid.nil?
+
+      metadata = pod_object[:metadata]
+      metadata[:uid] != pod_uid && metadata[:annotations].to_h[:'kubernetes.io/config.mirror'] != pod_uid
     end
 
     # The key is the one of the log with the namespace name. A failure for one
