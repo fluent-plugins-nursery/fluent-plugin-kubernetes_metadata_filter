@@ -396,26 +396,36 @@ class TestFilterKubernetesMetadata < Minitest::Spec
     describe 'when the tag has the pod UID' do
       let(:pod_uid) { 'c76927af-f563-11e4-b32d-54ee7527188d' }
 
-      def run_with_pod(uid, annotations = {})
+      let(:pod_url) { %r{\Ahttps://localhost:8443/api/v1/namespaces/default/pods/fabric8-console-controller-98rqc} }
+
+      def pod_body(uid, annotations = {})
+        {
+          kind: 'Pod', apiVersion: 'v1',
+          metadata: { name: 'fabric8-console-controller-98rqc', namespace: 'default', uid: uid,
+                      labels: { app: 'console' }, annotations: annotations },
+          spec: {}, status: {}
+        }.to_json
+      end
+
+      # Each lookup of the pod gets the next of the bodies, and the last one after them.
+      def run_with_pods(bodies, records: 1, config: '')
         VCR.use_cassettes([{ name: 'valid_kubernetes_api_server' }, { name: 'kubernetes_get_api_v1' }]) do
-          driver = create_driver("kubernetes_url https://localhost:8443\nwatch false\n")
-          pod = {
-            kind: 'Pod', apiVersion: 'v1',
-            metadata: { name: 'fabric8-console-controller-98rqc', namespace: 'default', uid: uid,
-                        labels: { app: 'console' }, annotations: annotations },
-            spec: {}, status: {}
-          }
+          driver = create_driver("kubernetes_url https://localhost:8443\nwatch false\n#{config}")
           namespace = {
             kind: 'Namespace', apiVersion: 'v1',
             metadata: { name: 'default', uid: 'ns-uid', creationTimestamp: '2015-01-01T00:00:00Z' }
           }
-          stub_request(:get, %r{\Ahttps://localhost:8443/api/v1/namespaces/default/pods/fabric8-console-controller-98rqc})
-            .to_return(body: pod.to_json)
+          stub_request(:get, pod_url).to_return(*bodies.map { |body| { body: body } })
           stub_request(:get, %r{\Ahttps://localhost:8443/api/v1/namespaces/default(\?|\z)})
             .to_return(body: namespace.to_json)
-          driver.run(default_tag: VAR_LOG_POD_TAG) { driver.feed(@time, {}) }
-          [driver.filtered_records.first['kubernetes'], driver.instance]
+          driver.run(default_tag: VAR_LOG_POD_TAG) { records.times { driver.feed(@time, {}) } }
+          [driver.filtered_records.map { |record| record['kubernetes'] }, driver.instance]
         end
+      end
+
+      def run_with_pod(uid, annotations = {})
+        records, filter = run_with_pods([pod_body(uid, annotations)])
+        [records.first, filter]
       end
 
       it 'keeps the pod with this UID' do
@@ -444,6 +454,19 @@ class TestFilterKubernetesMetadata < Minitest::Spec
 
         assert_nil(kubernetes['labels'])
         assert_equal(1, filter.instance_variable_get(:@stats)[:pod_lookup_other_pod])
+      end
+
+      it 'uses the cached mirror pod once a retry finds it' do
+        records, = run_with_pods(
+          [pod_body('other-mirror-pod-uid', 'kubernetes.io/config.mirror': 'other-static-pod-uid'),
+           pod_body('mirror-pod-uid', 'kubernetes.io/config.mirror': pod_uid)],
+          records: 4, config: 'pod_lookup_retry_interval 0'
+        )
+
+        found = records.map { |kubernetes| kubernetes['labels'] && [kubernetes['pod_id'], kubernetes['labels']['app']] }
+
+        assert_equal([nil] + ([['mirror-pod-uid', 'console']] * 3), found)
+        assert_requested(:get, pod_url, times: 2)
       end
     end
 

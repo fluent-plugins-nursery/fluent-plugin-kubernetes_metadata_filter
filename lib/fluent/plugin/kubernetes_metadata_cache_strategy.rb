@@ -101,10 +101,13 @@ module KubernetesMetadata
           m = fetch_pod_metadata_unless_failed(key, namespace_name, pod_name, key_is_pod_id)
           m.nil? || m.empty? ? { 'pod_id' => ids[:pod_id] } : m
         end
-        if ids[:pod_id_unknown] && metadata['pod_id'] && metadata['pod_id'] != ids[:pod_id]
-          # fetch_pod_metadata caches the pod under its UID. Point the
-          # container to it, so later records hit the cache.
-          @id_cache[key] = ids.except(:pod_id_unknown).merge(pod_id: metadata['pod_id'])
+        found_id = metadata['pod_id']
+        if found_id && found_id != ids[:pod_id] &&
+           (ids[:pod_id_unknown] || (key_is_pod_id && @cache.key?(found_id)))
+          # fetch_pod_metadata caches the pod under its UID. Point the key to
+          # it, so later records hit the cache. For a pod UID key, this is the
+          # mirror pod of a static pod. A rejected pod is not cached.
+          @id_cache[key] = ids.except(:pod_id_unknown).merge(pod_id: found_id)
         end
         namespace_metadata = @namespace_cache.fetch(ids[:namespace_id]) do
           m = unless @skip_namespace_metadata
