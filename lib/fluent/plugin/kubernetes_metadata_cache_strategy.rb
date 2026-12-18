@@ -22,7 +22,7 @@
 require 'fluent/clock'
 
 module KubernetesMetadata
-  module CacheStrategy
+  module CacheStrategy # rubocop:disable Metrics/ModuleLength
     def get_pod_metadata(key, namespace_name, pod_name, time, batch_miss_cache, key_is_pod_id: false) # rubocop:disable Metrics/AbcSize, Metrics/CyclomaticComplexity, Metrics/MethodLength, Metrics/ParameterLists, Metrics/PerceivedComplexity
       metadata = {}
       ids = @id_cache[key]
@@ -35,7 +35,8 @@ module KubernetesMetadata
         # the pod metadata is not used without the namespace
         namespace_failed = @failed_namespace_lookups&.include?([key, namespace_name])
         @stats.bump(:namespace_lookup_skipped) if namespace_failed
-        pod_metadata = namespace_failed ? {} : fetch_pod_metadata_unless_failed(key, namespace_name, pod_name)
+        pod_metadata =
+          namespace_failed ? {} : fetch_pod_metadata_unless_failed(key, namespace_name, pod_name, key_is_pod_id)
         if @skip_namespace_metadata
           ids = { pod_id: pod_metadata['pod_id'] }
           if ids[:pod_id].nil?
@@ -97,13 +98,17 @@ module KubernetesMetadata
         # SLOW PATH
         metadata = @cache.fetch(ids[:pod_id]) do
           @stats.bump(:pod_cache_miss)
-          m = fetch_pod_metadata_unless_failed(key, namespace_name, pod_name)
+          m = fetch_pod_metadata_unless_failed(key, namespace_name, pod_name, key_is_pod_id)
           m.nil? || m.empty? ? { 'pod_id' => ids[:pod_id] } : m
         end
-        if ids[:pod_id_unknown] && metadata['pod_id'] && metadata['pod_id'] != ids[:pod_id]
-          # fetch_pod_metadata caches the pod under its UID. Point the
-          # container to it, so later records hit the cache.
-          @id_cache[key] = ids.except(:pod_id_unknown).merge(pod_id: metadata['pod_id'])
+        found_id = metadata['pod_id']
+        if found_id && found_id != ids[:pod_id] &&
+           (ids[:pod_id_unknown] ||
+            (key_is_pod_id && key.is_a?(String) && !key.b.strip.empty? && @cache.key?(found_id)))
+          # fetch_pod_metadata caches the pod under its UID. Point the key to
+          # it, so later records hit the cache. For a pod UID key, this is the
+          # mirror pod of a static pod. A rejected pod is not cached.
+          @id_cache[key] = ids.except(:pod_id_unknown).merge(pod_id: found_id)
         end
         namespace_metadata = @namespace_cache.fetch(ids[:namespace_id]) do
           m = unless @skip_namespace_metadata
@@ -124,10 +129,27 @@ module KubernetesMetadata
 
     # The key is the one of the log, not the pod name, so a new pod with the
     # same name is not held back by a failure for the old one.
-    def fetch_pod_metadata_unless_failed(key, namespace_name, pod_name)
+    def fetch_pod_metadata_unless_failed(key, namespace_name, pod_name, key_is_pod_id)
       lookup_unless_failed(@failed_pod_lookups, key, :pod_lookup_skipped) do
-        fetch_pod_metadata(namespace_name, pod_name)
+        if key_is_pod_id && key.is_a?(String) && !key.b.strip.empty?
+          fetch_pod_metadata(namespace_name, pod_name, key)
+        else
+          fetch_pod_metadata(namespace_name, pod_name)
+        end
       end
+    end
+
+    # A pod recreated with the same name, such as a StatefulSet pod, can
+    # answer the lookup for the log of the other one. With a pod UID key, the
+    # UID tells them apart. The log of a static pod has the UID of the static
+    # pod, which its mirror pod has in the kubernetes.io/config.mirror
+    # annotation. A container ID key is not checked: the pod only lists the IDs
+    # of its current containers, not those of restarted ones.
+    def other_pod?(pod_object, pod_uid)
+      return false if pod_uid.nil?
+
+      metadata = pod_object[:metadata]
+      metadata[:uid] != pod_uid && metadata[:annotations].to_h[:'kubernetes.io/config.mirror'] != pod_uid
     end
 
     # The key is the one of the log with the namespace name. A failure for one

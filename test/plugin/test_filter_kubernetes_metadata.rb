@@ -393,6 +393,83 @@ class TestFilterKubernetesMetadata < Minitest::Spec
       end
     end
 
+    describe 'when the tag has the pod UID' do
+      let(:pod_uid) { 'c76927af-f563-11e4-b32d-54ee7527188d' }
+
+      let(:pod_url) { %r{\Ahttps://localhost:8443/api/v1/namespaces/default/pods/fabric8-console-controller-98rqc} }
+
+      def pod_body(uid, annotations = {})
+        {
+          kind: 'Pod', apiVersion: 'v1',
+          metadata: { name: 'fabric8-console-controller-98rqc', namespace: 'default', uid: uid,
+                      labels: { app: 'console' }, annotations: annotations },
+          spec: {}, status: {}
+        }.to_json
+      end
+
+      # Each lookup of the pod gets the next of the bodies, and the last one after them.
+      def run_with_pods(bodies, records: 1, config: '')
+        VCR.use_cassettes([{ name: 'valid_kubernetes_api_server' }, { name: 'kubernetes_get_api_v1' }]) do
+          driver = create_driver("kubernetes_url https://localhost:8443\nwatch false\n#{config}")
+          namespace = {
+            kind: 'Namespace', apiVersion: 'v1',
+            metadata: { name: 'default', uid: 'ns-uid', creationTimestamp: '2015-01-01T00:00:00Z' }
+          }
+          stub_request(:get, pod_url).to_return(*bodies.map { |body| { body: body } })
+          stub_request(:get, %r{\Ahttps://localhost:8443/api/v1/namespaces/default(\?|\z)})
+            .to_return(body: namespace.to_json)
+          driver.run(default_tag: VAR_LOG_POD_TAG) { records.times { driver.feed(@time, {}) } }
+          [driver.filtered_records.map { |record| record['kubernetes'] }, driver.instance]
+        end
+      end
+
+      def run_with_pod(uid, annotations = {})
+        records, filter = run_with_pods([pod_body(uid, annotations)])
+        [records.first, filter]
+      end
+
+      it 'keeps the pod with this UID' do
+        kubernetes, = run_with_pod(pod_uid)
+
+        assert_equal([pod_uid, { 'app' => 'console' }], kubernetes.values_at('pod_id', 'labels'))
+      end
+
+      it 'does not use or cache another pod with the same name' do
+        kubernetes, filter = run_with_pod('other-pod-uid')
+
+        assert_nil(kubernetes['labels'])
+        assert_equal(1, filter.instance_variable_get(:@stats)[:pod_lookup_other_pod])
+        assert_nil(filter.instance_variable_get(:@cache)['other-pod-uid'])
+      end
+
+      it 'keeps the mirror pod of the static pod with this UID' do
+        kubernetes, = run_with_pod('mirror-pod-uid', 'kubernetes.io/config.mirror': pod_uid)
+
+        assert_equal(['mirror-pod-uid', { 'app' => 'console' }, nil],
+                     kubernetes.values_at('pod_id', 'labels', 'annotations'))
+      end
+
+      it 'does not use the mirror pod of another static pod' do
+        kubernetes, filter = run_with_pod('mirror-pod-uid', 'kubernetes.io/config.mirror': 'other-static-pod-uid')
+
+        assert_nil(kubernetes['labels'])
+        assert_equal(1, filter.instance_variable_get(:@stats)[:pod_lookup_other_pod])
+      end
+
+      it 'uses the cached mirror pod once a retry finds it' do
+        records, = run_with_pods(
+          [pod_body('other-mirror-pod-uid', 'kubernetes.io/config.mirror': 'other-static-pod-uid'),
+           pod_body('mirror-pod-uid', 'kubernetes.io/config.mirror': pod_uid)],
+          records: 4, config: 'pod_lookup_retry_interval 0'
+        )
+
+        found = records.map { |kubernetes| kubernetes['labels'] && [kubernetes['pod_id'], kubernetes['labels']['app']] }
+
+        assert_equal([nil] + ([['mirror-pod-uid', 'console']] * 3), found)
+        assert_requested(:get, pod_url, times: 2)
+      end
+    end
+
     describe 'when the pod is not found' do
       let(:pod_url) { %r{\Ahttps://localhost:8443/api/v1/namespaces/default/pods/fabric8-console-controller-98rqc} }
       let(:namespace_url) { %r{\Ahttps://localhost:8443/api/v1/namespaces/default(\?|\z)} }
