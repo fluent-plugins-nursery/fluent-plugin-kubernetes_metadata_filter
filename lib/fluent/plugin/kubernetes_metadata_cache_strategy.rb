@@ -103,7 +103,8 @@ module KubernetesMetadata
         end
         found_id = metadata['pod_id']
         if found_id && found_id != ids[:pod_id] &&
-           (ids[:pod_id_unknown] || (key_is_pod_id && @cache.key?(found_id)))
+           (ids[:pod_id_unknown] ||
+            (key_is_pod_id && key.is_a?(String) && !key.b.strip.empty? && @cache.key?(found_id)))
           # fetch_pod_metadata caches the pod under its UID. Point the key to
           # it, so later records hit the cache. For a pod UID key, this is the
           # mirror pod of a static pod. A rejected pod is not cached.
