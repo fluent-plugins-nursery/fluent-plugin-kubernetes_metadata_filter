@@ -408,6 +408,19 @@ class TestWatchPods < TestWatch
     end
   end
 
+  it 'pod watch raises when watch requests get an error response' do
+    @watch_retry_interval = 0.01
+    with_resetting_watch_server(method(:reject_watch)) do |new_watcher|
+      @client.stub(:watch_pods, new_watcher) do
+        error = assert_raises(Fluent::UnrecoverableError) do
+          Timeout.timeout(10) { set_up_pod_thread }
+        end
+        assert_equal(500, error.cause.error_code)
+        assert_equal(3, @stats[:pod_watch_failures])
+      end
+    end
+  end
+
   it 'pod watch raises a GoneError when a 410 Gone error is received' do
     @cache['gone_uid'] = {}
     @client.stub(:watch_pods, [@gone]) do

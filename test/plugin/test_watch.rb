@@ -85,6 +85,12 @@ class TestWatch < Minitest::Spec
     sleep(0.1)
   end
 
+  # Reject the watch and give the client time to read the response headers.
+  def reject_watch(socket)
+    socket.write("HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n")
+    sleep(0.1)
+  end
+
   def thread_current_running?
     true
   end

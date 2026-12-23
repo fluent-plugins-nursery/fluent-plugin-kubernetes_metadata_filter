@@ -36,8 +36,8 @@ module KubernetesMetadata
 
       watcher.define_singleton_method(:build_client) do
         http_client = super()
-        http_client.define_singleton_method(:request) do |*args|
-          super(*args).tap { |response| yield if response.code < 300 }
+        http_client.define_singleton_method(:request) do |*args, **opts|
+          super(*args, **opts).tap { |response| yield if response.code < 300 }
         end
         http_client
       end

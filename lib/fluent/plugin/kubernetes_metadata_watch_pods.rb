@@ -145,8 +145,13 @@ module KubernetesMetadata
         options[:resource_version] = pods[:metadata][:resourceVersion]
       end
 
-      # The watch connection is opened later, in #each, so the retry stats
-      # are reset when the API server accepts it, not here.
+      create_pod_watcher(options)
+    end
+
+    # The watch connection is opened later, in #each, so the retry stats are
+    # reset when the API server accepts it, not here. The block lives as long as
+    # the watch, so create it where it cannot hold the list of pods.
+    def create_pod_watcher(options)
       on_watch_accepted(@client.watch_pods(**options)) { reset_pod_watch_retry_stats }
     end
 
