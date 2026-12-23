@@ -140,12 +140,12 @@ module KubernetesMetadata
       options[:resource_version] = namespaces[:metadata][:resourceVersion]
 
       # The watch connection is opened later, in #each, so the retry stats
-      # are reset in process_namespace_watcher_notices instead.
-      @client.watch_namespaces(**options)
+      # are reset when the API server accepts it, not here.
+      on_watch_accepted(@client.watch_namespaces(**options)) { reset_namespace_watch_retry_stats }
     end
 
-    # Reset namespace watch retry count and backoff interval as there is a
-    # successful watch notice.
+    # Reset namespace watch retry count and backoff interval as the watch
+    # connection works.
     def reset_namespace_watch_retry_stats
       Thread.current[:namespace_watch_retry_count] = 0
       Thread.current[:namespace_watch_retry_backoff_interval] = @watch_retry_interval

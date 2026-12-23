@@ -381,6 +381,33 @@ class TestWatchPods < TestWatch
     end
   end
 
+  it 'pod watch does not raise when accepted watches are reset without a notice' do
+    @watch_retry_interval = 0.01
+    watches = 0
+    with_resetting_watch_server(method(:accept_watch)) do |new_watcher|
+      @client.stub(:watch_pods, lambda { |*|
+        throw(:done) if (watches += 1) > 5
+        new_watcher.call
+      }) do
+        catch(:done) { set_up_pod_thread }
+
+        assert_equal(5, @stats[:pod_watch_failures])
+      end
+    end
+  end
+
+  it 'pod watch raises when watch requests are reset before a response' do
+    @watch_retry_interval = 0.01
+    with_resetting_watch_server(->(_socket) {}) do |new_watcher|
+      @client.stub(:watch_pods, new_watcher) do
+        assert_raises(Fluent::UnrecoverableError) do
+          Timeout.timeout(10) { set_up_pod_thread }
+        end
+        assert_equal(3, @stats[:pod_watch_failures])
+      end
+    end
+  end
+
   it 'pod watch raises a GoneError when a 410 Gone error is received' do
     @cache['gone_uid'] = {}
     @client.stub(:watch_pods, [@gone]) do

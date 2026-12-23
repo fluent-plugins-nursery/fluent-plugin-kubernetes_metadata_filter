@@ -146,12 +146,12 @@ module KubernetesMetadata
       end
 
       # The watch connection is opened later, in #each, so the retry stats
-      # are reset in process_pod_watcher_notices instead.
-      @client.watch_pods(**options)
+      # are reset when the API server accepts it, not here.
+      on_watch_accepted(@client.watch_pods(**options)) { reset_pod_watch_retry_stats }
     end
 
-    # Reset pod watch retry count and backoff interval as there is a
-    # successful watch notice.
+    # Reset pod watch retry count and backoff interval as the watch
+    # connection works.
     def reset_pod_watch_retry_stats
       Thread.current[:pod_watch_retry_count] = 0
       Thread.current[:pod_watch_retry_backoff_interval] = @watch_retry_interval
