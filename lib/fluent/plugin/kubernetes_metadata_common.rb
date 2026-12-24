@@ -27,6 +27,23 @@ module KubernetesMetadata
       end
     end
 
+    # Call the block when the API server accepts the watch request. kubeclient
+    # raises the same errors for a request that fails and for an accepted watch
+    # that drops later, so look at the response in the HTTP client it builds.
+    def on_watch_accepted(watcher)
+      # build_client is a private method of kubeclient
+      return watcher unless watcher.respond_to?(:build_client, true)
+
+      watcher.define_singleton_method(:build_client) do
+        http_client = super()
+        http_client.define_singleton_method(:request) do |*args, **opts|
+          super(*args, **opts).tap { |response| yield if response.code < 300 }
+        end
+        http_client
+      end
+      watcher
+    end
+
     def match_annotations(annotations)
       result = {}
       @annotations_regexps.each do |regexp|
