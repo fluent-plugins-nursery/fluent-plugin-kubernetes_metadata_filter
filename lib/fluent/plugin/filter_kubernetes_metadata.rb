@@ -293,12 +293,12 @@ module Fluent
 
           if @test_api_adapter
             log.info "Extending client with test api adapter #{@test_api_adapter}"
-            @test_api_adapter = @test_api_adapter.gsub('::', '_')
-                                                 .gsub(/([A-Z]+)([A-Z][a-z])/, '\1_\2')
-                                                 .gsub(/([a-z\d])([A-Z])/, '\1_\2')
-                                                 .tr('-', '_')
-                                                 .downcase
-            require_relative @test_api_adapter
+            adapter_file = @test_api_adapter.gsub('::', '_')
+                                            .gsub(/([A-Z]+)([A-Z][a-z])/, '\1_\2')
+                                            .gsub(/([a-z\d])([A-Z])/, '\1_\2')
+                                            .tr('-', '_')
+                                            .downcase
+            require_relative adapter_file
             @client.extend(eval(@test_api_adapter)) # rubocop:disable Security/Eval
           end
 
