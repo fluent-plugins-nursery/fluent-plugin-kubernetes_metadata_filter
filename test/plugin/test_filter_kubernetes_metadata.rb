@@ -719,6 +719,7 @@ class TestFilterKubernetesMetadata < Minitest::Spec
         end
 
         record = driver.filtered.first.last['kubernetes']
+
         assert_equal('alpine:3.22', record['container_image'])
         assert_equal('docker://debug', record['container_image_id'])
         assert_equal('example/app:1.0', metadata['containers']['app']['image'])
