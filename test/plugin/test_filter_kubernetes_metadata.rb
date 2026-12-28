@@ -697,6 +697,35 @@ class TestFilterKubernetesMetadata < Minitest::Spec
       end
     end
 
+    it 'includes the image and image ID of an ephemeral container' do
+      VCR.use_cassettes([{ name: 'valid_kubernetes_api_server' }, { name: 'kubernetes_get_api_v1' }]) do
+        driver = create_driver('
+          kubernetes_url https://localhost:8443
+          watch false
+        ')
+        pod = {
+          metadata: { name: 'fabric8-console-controller-98rqc', namespace: 'default' },
+          spec: {},
+          status: {
+            initContainerStatuses: [{ name: 'init-config', image: 'busybox:1.36', imageID: 'docker://init' }],
+            containerStatuses: [{ name: 'app', image: 'example/app:1.0', imageID: 'docker://app' }],
+            ephemeralContainerStatuses: [{ name: 'debugger', image: 'alpine:3.22', imageID: 'docker://debug' }]
+          }
+        }
+        metadata = driver.instance.parse_pod_metadata(pod)
+        tag = VAR_LOG_CONTAINER_TAG.sub('fabric8-console-container-', 'debugger-')
+        driver.instance.stub(:get_pod_metadata, metadata) do
+          driver.run(default_tag: tag) { driver.feed(@time, {}) }
+        end
+
+        record = driver.filtered.first.last['kubernetes']
+        assert_equal('alpine:3.22', record['container_image'])
+        assert_equal('docker://debug', record['container_image_id'])
+        assert_equal('example/app:1.0', metadata['containers']['app']['image'])
+        assert_equal('busybox:1.36', metadata['containers']['init-config']['image'])
+      end
+    end
+
     it 'keeps the container ID from the tag for a restarted init container' do
       VCR.use_cassettes([
                           { name: 'valid_kubernetes_api_server' },

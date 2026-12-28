@@ -78,7 +78,8 @@ module KubernetesMetadata
       begin
         if pod_object[:status]
           statuses = (pod_object[:status][:initContainerStatuses] || []) +
-                     (pod_object[:status][:containerStatuses] || [])
+                     (pod_object[:status][:containerStatuses] || []) +
+                     (pod_object[:status][:ephemeralContainerStatuses] || [])
           statuses.each do |container_status|
             container_id = (container_status[:containerID] || '').sub(%r{^[-_a-zA-Z0-9]+://}, '')
             key = container_status[:name]
