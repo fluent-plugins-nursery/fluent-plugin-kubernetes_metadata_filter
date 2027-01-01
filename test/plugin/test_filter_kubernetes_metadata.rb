@@ -109,6 +109,18 @@ class TestFilterKubernetesMetadata < Minitest::Spec
       assert_equal('KubernetesMetadata::TestApiAdapter', d.instance.test_api_adapter)
     end
 
+    it 'extends the client with the test api adapter when kubernetes_url is set' do
+      d = create_driver('
+        kubernetes_url https://localhost:8443
+        watch false
+        test_api_adapter KubernetesMetadata::TestApiAdapter
+      ')
+      client = d.instance.instance_variable_get(:@client)
+
+      assert_equal('KubernetesMetadata::TestApiAdapter', d.instance.test_api_adapter)
+      assert_includes(client.singleton_class.ancestors, KubernetesMetadata::TestApiAdapter)
+    end
+
     it 'kubernetes url' do
       VCR.use_cassette('valid_kubernetes_api_server') do
         d = create_driver('
